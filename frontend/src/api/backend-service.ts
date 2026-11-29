@@ -1,6 +1,16 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  CurrentRound,
+  EntryRow,
+  OverviewResult,
+  PageResult,
+  ReceiptDetail,
+  ReceiptSummary,
+  RepaymentChecks,
+  ReportBasisDetail,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -29,12 +39,41 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, string> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
   return await response.json()
+}
+
+// ---- 还款核对轮次与报表核对依据（固定路径，独立于通用资源路由）----
+
+async function getJson<T>(path: string): Promise<T> {
+  const response = await request(path)
+  if (!response.ok) throw new Error('核对依据读取失败')
+  return (await response.json()) as T
+}
+
+export function fetchCurrentRound(): Promise<CurrentRound> {
+  return getJson('/api/repayment/rounds/current')
+}
+
+export function fetchRepaymentChecks(repaymentId: number): Promise<RepaymentChecks> {
+  return getJson(`/api/repayment/${repaymentId}/checks`)
+}
+
+export function fetchReportBasis(reportId: number): Promise<ReportBasisDetail> {
+  return getJson(`/api/reports/${reportId}/basis`)
+}
+
+export function fetchReceipts(): Promise<{ items: ReceiptSummary[]; total: number }> {
+  return getJson('/api/reports/receipts')
+}
+
+export function fetchReceipt(receiptNo: string): Promise<ReceiptDetail> {
+  return getJson(`/api/reports/receipts/${encodeURIComponent(receiptNo)}`)
 }
 
 export async function downloadEntries(

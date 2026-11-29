@@ -237,44 +237,34 @@ def flow_05_repayment_to_collection(repayment_id: int) -> dict[str, Any] | None:
 # Flow-06: 贷后检查审核通过后联动报表逾期率更新
 # ---------------------------------------------------------------------------
 def flow_06_review_to_report(review_id: int) -> dict[str, Any] | None:
-    """贷后检查(review_report)「已审核」后联动报表统计(report)的逾期率更新。
+    """贷后检查(review_report)「已审核」后联动报表统计(report)生成贷后联动报表。
 
     触发条件：review_report 状态变更为"已审核"。
     执行步骤：
-      1. 读取贷后检查记录，获取风险变化数据。
-      2. 遍历所有 report 表记录，更新逾期率计算。
-      3. 新生成一份统计报表记录。
+      1. 读取贷后检查记录，确认联动来源。
+      2. 按当前轮还款核对依据（与还款核对共用 app.services.overdue 分类口径）
+         生成一份新的统计报表，分子/分母/分类明细来自同一份时点快照。
+      3. 不再改写既有报表的逾期率，避免已签认/旧轮报表被核对后状态污染。
     返回：更新结果摘要，若检查单不存在则返回 None。
     """
     review = _get_store().find("review_report", review_id)
     if review is None:
         return None
-    # 计算当前逾期率
-    repayment_rows = _get_store().rows("repayment")
-    total_repay = len(repayment_rows)
-    overdue_count = sum(1 for r in repayment_rows if r.get("status") == "逾期中")
-    overdue_rate = f"{(overdue_count / total_repay * 100):.1f}%" if total_repay > 0 else "0%"
-    # 更新已有报表
-    report_rows = _get_store().rows("report")
-    for r in report_rows:
-        r["逾期率"] = overdue_rate
-    # 生成新的报表记录
-    new_report = {
-        "id": _next_id("report"),
-        "status": "草稿",
-        "pending": True,
-        "abnormal": False,
-        "报表名称": f"贷后联动报表-{_today()}",
-        "统计周期": f"月度-{_today()[:7]}",
-        "放款总额": str(total_repay),
-        "还款总额": str(sum(float(r.get("应还金额", 0)) for r in repayment_rows)),
-        "逾期率": overdue_rate,
-        "坏账率": "0%",
-        "生成日期": _today(),
-        "备注说明": f"由贷后检查#{review_id}审核通过自动联动更新",
+    # 通过报表服务生成：内部确保核对轮次存在并固化时点依据。
+    from app.services.report import ReportService
+    report_service = ReportService()
+    new_report = report_service.generate_report(
+        name=f"贷后联动报表-{_today()}",
+        remark=f"由贷后检查#{review_id}审核通过自动联动生成",
+    )
+    basis = report_service.basis_detail(new_report["id"])
+    return {
+        "overdue_rate": new_report["逾期率"],
+        "new_report_id": new_report["id"],
+        "check_round_no": basis["round_no"] if basis and basis.get("has_basis") else None,
+        "total_count": basis["total_count"] if basis and basis.get("has_basis") else 0,
+        "overdue_count": basis["overdue_count"] if basis and basis.get("has_basis") else 0,
     }
-    report_rows.append(new_report)
-    return {"overdue_rate": overdue_rate, "new_report_id": new_report["id"]}
 
 
 # ---------------------------------------------------------------------------

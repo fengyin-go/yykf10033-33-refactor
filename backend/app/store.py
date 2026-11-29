@@ -8,15 +8,25 @@ from typing import Any
 
 from app.seed import SEED_ROWS
 
+# 核对轮次/时点记录/报表依据属于内部归档表，不对外暴露为业务模块。
+INTERNAL_TABLES = frozenset({
+    "repayment_check_round",
+    "repayment_check",
+    "report_basis",
+})
+
 
 class Store:
     def __init__(self) -> None:
         self._tables: dict[str, list[dict[str, Any]]] = {
             name: [dict(row) for row in rows] for name, rows in SEED_ROWS.items()
         }
+        # 还款核对轮次/时点记录/报表核对依据：即使旧种子数据未含也保证表可用。
+        for table in INTERNAL_TABLES:
+            self._tables.setdefault(table, [])
 
     def module_names(self) -> list[str]:
-        return sorted(self._tables)
+        return sorted(name for name in self._tables if name not in INTERNAL_TABLES)
 
     def rows(self, module: str) -> list[dict[str, Any]]:
         return self._tables.setdefault(module, [])

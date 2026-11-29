@@ -6,6 +6,15 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
+        <button
+          v-if="meta.key === 'report'"
+          class="btn primary"
+          data-testid="generate-report"
+          type="button"
+          @click="generateReport"
+        >
+          生成报表（按当前核对轮次）
+        </button>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
@@ -48,7 +57,15 @@
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
-          <td>{{ row.status }}</td>
+          <td>
+            {{ row.status }}
+            <div v-if="meta.key === 'repayment' && row.last_check_round_no" class="cell-sub">
+              实际核对：第{{ row.last_check_round_no }}轮·{{ row.last_check_category }}
+            </div>
+            <div v-if="meta.key === 'report' && row.basis_no" class="cell-sub">
+              依据{{ row.basis_no }}（第{{ row.check_round_no }}轮）<span v-if="row.receipt_no">·回执{{ row.receipt_no }}</span>
+            </div>
+          </td>
           <td class="row-actions">
             <button
               v-for="action in meta.actions"
@@ -59,6 +76,15 @@
               @click="runAction(action, row)"
             >
               {{ action }}
+            </button>
+            <button
+              v-if="meta.key === 'report' && row.basis_no"
+              class="link"
+              type="button"
+              :data-testid="`basis-${row.id}`"
+              @click="openBasis(Number(row.id))"
+            >
+              核对依据
             </button>
           </td>
         </tr>
@@ -110,6 +136,13 @@
       </div>
     </section>
 
+    <!-- 还款核对轮次 / 报表核对依据与回执 -->
+    <ReconciliationPanel
+      v-if="props.moduleKey === 'repayment' || props.moduleKey === 'report'"
+      ref="reconPanel"
+      :module-key="props.moduleKey"
+    />
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -129,6 +162,7 @@ import {
   loadOverview,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
+import ReconciliationPanel from './ReconciliationPanel.vue'
 
 // 跨模块联动关系映射
 const CROSS_FLOW_MAP: Record<string, { label: string; targets: Array<{ key: string; name: string; desc: string }> }> = {
@@ -171,6 +205,7 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const reconPanel = ref<InstanceType<typeof ReconciliationPanel> | null>(null)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -255,12 +290,47 @@ async function submitCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    let values: Record<string, string> = {}
+    if (props.moduleKey === 'repayment' && action === '更正逾期天数') {
+      const input = window.prompt(
+        `将还款记录 #${row.id} 的逾期天数更正为（输入 0 表示该期未逾期）：`,
+        String(row['逾期天数'] ?? '0'),
+      )
+      if (input === null) return
+      if (!/^\d+$/.test(input.trim())) {
+        errorMessage.value = '逾期天数必须是非负整数，已取消本次更正'
+        return
+      }
+      values = { 逾期天数: input.trim(), 经办人员: '还款经办' }
+    }
+    const result = await applyAction(meta.key, Number(row.id), action, values)
     if (!result.ok) throw new Error(result.message)
     await reload()
+    await refreshRecon()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }
+}
+
+async function generateReport() {
+  errorMessage.value = ''
+  try {
+    // 生成报表创建新记录，entry_id 占位，后端按当前核对轮次生成。
+    const result = await applyAction(meta.key, 0, '生成报表')
+    if (!result.ok) throw new Error(result.message)
+    await reload()
+    await refreshRecon()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '报表生成失败'
+  }
+}
+
+async function openBasis(reportId: number) {
+  await reconPanel.value?.openBasis(reportId)
+}
+
+async function refreshRecon() {
+  await reconPanel.value?.load()
 }
 
 async function reload() {
@@ -276,3 +346,12 @@ async function reload() {
 
 onMounted(reload)
 </script>
+
+<style scoped>
+.cell-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #6b7280;
+  line-height: 1.4;
+}
+</style>

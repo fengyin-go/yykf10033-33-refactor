@@ -78,3 +78,36 @@ npm run dev
   `frontend/src/domain/<模块>.ts`，用于承载各模块的业务规则。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 还款核对轮次与报表核对依据
+
+还款核对（repayment）和贷后报表（report）原先各写了一遍逾期判断，现已收拢到
+`app/services/overdue.py`：**逾期天数 > 0 判为逾期（逾期中），否则为正常（已核对）**，
+两个模块共用同一口径，原报表字段与操作入口不变。
+
+- `app/services/reconciliation.py` 维护核对轮次（`repayment_check_round`）、
+  逐笔时点记录（`repayment_check`）和报表核对依据快照（`report_basis`）三张内部表，
+  不出现在业务模块清单中。
+- 首次「核对逾期」或「生成报表」自动开立第 1 轮，并把当时全部还款记录按共用口径
+  固化为时点记录。报表的分子、分母、逾期率和分类明细全部取自同一份轮次快照，
+  不会混读核对前后的当前状态。
+- 对已纳入某轮的期次执行「更正逾期天数」（如逾期 8 天更正为 0 天）会自动开立下一轮；
+  旧轮快照保持不变，后继「生成报表」采用新轮的已确认结果。
+- 「签认报表」冻结该报表采用的核对依据并签发回执号；已签认/已发布报表不能重新生成，
+  可凭回执按当时依据复算。输入未变时对待签认报表「重新生成」，原字段与逾期数值保持不变。
+- 还款记录回写 `last_check_round_no`/`last_check_category`，复核员续办前即可查到
+  该笔实际使用的还款核对。
+
+### 核对依据查询接口（固定路径，独立于通用资源路由）
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/repayment/rounds` | 全部核对轮次及各轮分子/分母摘要 |
+| `GET /api/repayment/rounds/current` | 当前轮逐笔分类（经办确认某期是否纳入本轮） |
+| `GET /api/repayment/{id}/checks` | 某笔还款各轮核对历史与待办回写 |
+| `GET /api/reports/{id}/basis` | 报表采用的核对依据快照与逐笔分类明细 |
+| `GET /api/reports/receipts` | 已签出报表的回执清单 |
+| `GET /api/reports/receipts/{receipt_no}` | 凭回执复核当时依据 |
+
+动作仍走通用入口 `POST /api/{module}/{id}/actions`；还款模块新增「更正逾期天数」
+（请求体 `values` 携带 `逾期天数`），报表模块新增「生成报表」「重新生成」。
